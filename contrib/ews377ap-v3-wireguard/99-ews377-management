@@ -1,0 +1,10 @@
+#!/bin/sh
+# Use HTTPS for LuCI. Restrict a fresh, unconfigured device to local
+# management until a password is set and listeners are explicitly enabled.
+uci set uhttpd.main.redirect_https=1
+if ! awk -F: '$1=="root" && length($2)>8 { ok=1 } END{exit !ok}' /etc/shadow; then
+    uci -q delete uhttpd.main.listen_http
+    uci -q delete uhttpd.main.listen_https
+    uci add_list uhttpd.main.listen_https='127.0.0.1:443'
+fi
+uci commit uhttpd

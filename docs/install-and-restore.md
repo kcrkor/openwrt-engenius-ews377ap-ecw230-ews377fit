@@ -1,10 +1,8 @@
 # Install OpenWrt on the EnGenius EWS377AP v3 — the friendly guide
 
-This walks you all the way from stock EnGenius firmware to a working **OpenWrt**
-router, and back again if you change your mind. There are three ways to do it — a
-**reliable way** (a serial cable, always works), an **SSH way** (no cable, borrowed from
-the officially-supported sibling WAX218), and an **easy way** (one web upload, if it pans
-out). Pick the one that fits you.
+This guide covers serial installation, installation over stock SSH and the
+experimental web updater. Choose the [image for your model](hardware-variants.md)
+before you start.
 
 New to flashing? Don't worry — every step says exactly what to type and what you
 should see. A short [glossary](#glossary-plain-english) at the end explains the jargon
@@ -14,11 +12,10 @@ should see. A short [glossary](#glossary-plain-english) at the end explains the 
 
 ## 0. Is this for you? (30-second read)
 
-- **Hardware:** EnGenius **EWS377AP v3**, **ECW230v3**, or **EWS377-FIT** (all
-  Qualcomm IPQ8072A, board `ap-hk07` — same silicon, same OpenWrt image).
-  Not the v1/v2, not other models.
-- **What you get:** real OpenWrt — LuCI web UI, SSH, package manager — instead of the
-  locked vendor firmware. No cloud, no controller.
+- **Hardware:** EnGenius **EWS377AP v3**, **ECW230v3**, or **EWS377-FIT**.
+  Each model needs its own Wi-Fi board file. Exclude the EWS377AP v1 and v2.
+- **Access:** The EWS377AP v3 v0.5.1 image includes SSH and `apk`. LuCI availability
+  depends on the build.
 - **The risk, honestly:** flashing firmware can **brick** (permanently kill) a device.
   This build is community-made and unofficial. We've designed the steps to be
   recoverable, but *you* are responsible for your hardware.
@@ -26,15 +23,10 @@ should see. A short [glossary](#glossary-plain-english) at the end explains the 
   Wi-Fi calibration and MAC address are unique to it — no one else's backup can
   replace them.
 
-> **Running ECW230v3 or EWS377-FIT firmware?** The same OpenWrt image works on all
-> three SKUs (identical silicon). The only difference is the Senao header
-> `product_id` used by the stock web uploader: EWS377AP v3 = 282, ECW230v3 = 284,
-> EWS377-FIT = 300. The UART and SSH install paths bypass the web uploader entirely
-> and work unchanged. The web-upload path needs a correctly-headed image — see
-> [Section 3](#3-easy-path--web-upload). Also note: the **MTD partition labels may
-> differ** between firmware builds (see
-> [Section 3b, step 0](#3b-ssh-path--from-stock-no-serial)) — always verify live
-> before writing.
+> **Check the model and the installed firmware.** The stock web updater checks
+> the Senao `product_id` against the running firmware. The UART and SSH paths
+> bypass that check. Use the correct model's image and verify physical offsets
+> and active partitions [on your own unit](#3b-ssh-path--from-stock-no-serial).
 
 ---
 
@@ -56,27 +48,32 @@ should see. A short [glossary](#glossary-plain-english) at the end explains the 
 | | 🟢 Reliable path (recommended) | 🔵 SSH path (no serial) | 🟡 Easy path |
 |---|---|---|---|
 | **How** | Serial cable + bootloader commands | `ubiformat` over stock SSH | Upload one file in the vendor web page |
-| **Tools needed** | A USB-to-serial (UART) adapter, ~$10, and opening the case | An SSH client; stock firmware reachable | Nothing — just a browser |
+| **Tools needed** | A USB-to-serial (UART) adapter, ~$10, and opening the case | An SSH client and reachable stock firmware | Compatible web image and serial recovery access |
 | **Difficulty** | Moderate (copy-paste commands) | Moderate (copy-paste commands) | Easy |
-| **Proven?** | ✅ Yes, on real hardware | 🧪 Proven on the sibling WAX218; not yet on EWS377 | 🧪 HTTP mechanism proven; persistence unconfirmed (see status box) |
+| **Proven?** | ✅ Yes, on real hardware | Reported on one EWS377AP v3 running stock v3.9.3 | 🧪 HTTP mechanism proven, persistence unconfirmed (see status box) |
 | **If it goes wrong** | You're already on serial — recover in place | You'll *need* a serial cable to recover | You'll *need* a serial cable to recover |
 | **Go to** | [Section 4](#4-reliable-path--serial-cable) | [Section 3b](#3b-ssh-path--from-stock-no-serial) | [Section 3](#3-easy-path--web-upload) |
 
-**Our honest advice:** if you own a USB-serial adapter (or can borrow one), use the
-reliable path — it can't strand you. If you have no adapter: the **SSH path** (mirrored
-from the officially-supported NETGEAR WAX218, the same `ap-hk07` board — see
-[wax218-equivalence.md](wax218-equivalence.md)) is more predictable than the blind
-web-upload, but neither is proven on the EWS377 yet, so keep a serial cable within reach
-for both.
+Serial gives you a recovery console during the install. Keep a serial adapter
+available even if you choose the [SSH path](#3b-ssh-path--from-stock-no-serial),
+which follows the [WAX218 approach](wax218-equivalence.md).
 
 ---
 
 ## 2. Back up your device FIRST (everyone, no exceptions)
 
-You need a serial cable for a *complete* backup (and the reliable path needs one
-anyway). If you truly can't get one and are using the easy path, at minimum download
-an **official EnGenius EWS377AP v3 firmware `.bin`** from EnGenius's site and keep it —
-it's your fallback to reinstall stock later.
+For the serial path, back up as described below. On the tested EWS377AP v3
+layout you can also [save the firmware partitions over stock SSH](#back-up-and-stage-the-image).
+Keep a copy of the official stock firmware for your model as well.
+
+> ⚠️ **Newer units (EWS377-FIT with u-boot 2.1.0, 512 MiB RAM): do NOT read a whole
+> 111 MiB slot in one `nand read`.** On these units u-boot's own control device tree
+> lives at `0x4a970ec0`, inside `0x44000000 + 0x6f00000`; the read overwrites it and the
+> AP resets. Read in chunks of at most `0x2000000` (32 MiB) to `0x44000000` and join the
+> parts on the TFTP server. Also: those units keep the MAC in the u-boot env and the
+> `cert` partition, **not** in ART — and `0x0–0x1000000` contains the unit's cloud
+> private key, so never publish that backup. See
+> [`docs/ews377-fit-hardware-validation.md`](ews377-fit-hardware-validation.md).
 
 **Full backup over serial (recommended):** connect UART (Section 4.1), interrupt the
 bootloader, then:
@@ -94,126 +91,156 @@ get stock back byte-for-byte (Section 6).
 > You do **not** need to (and must not) back up or write the ART / bootloader area
 > below `0x1000000`. Leaving it untouched is what keeps recovery possible.
 
-> ⚠️ **Newer units (EWS377-FIT with u-boot 2.1.0, 512 MiB RAM): do NOT read a whole
-> 111 MiB slot in one `nand read`.** On these units u-boot's own control device tree
-> lives at `0x4a970ec0`, inside `0x44000000 + 0x6f00000`; the read overwrites it and the
-> AP resets. Read in chunks of at most `0x2000000` (32 MiB) to `0x44000000` and join the
-> parts on the TFTP server. Also: those units keep the MAC in the u-boot env and the
-> `cert` partition, **not** in ART — and `0x0–0x1000000` contains the unit's cloud
-> private key, so never publish that backup. See
-> [`docs/ews377-fit-hardware-validation.md`](ews377-fit-hardware-validation.md).
-
 ---
 
 ## 3. Easy path — web upload
 
-> ⚠️ **Persistence not yet confirmed on any tested unit** — re-read the status box in
-> [Section 1](#1-pick-your-path) first. The upload/flash *mechanism* genuinely works;
-> if the OEM page rejects your file, it's most likely a `product_id` mismatch against
-> your device's *currently running* firmware (see the status box), not a broken path —
-> try a build headed for your unit's actual SKU. But even a successful upload+flash
-> hasn't yet produced a confirmed-persistent boot on the one unit tested (a hardware
-> issue specific to that unit, not the mechanism — see
-> [`reference/method-b-findings.md`](../reference/method-b-findings.md)). Keep a serial
-> cable handy, and please report your result either way.
+**No web-upload image ships with v0.5.1.** Use the [SSH](#3b-ssh-path--from-stock-no-serial)
+or [serial](#4-reliable-path--serial-cable) path for that release. Keep the
+factory UBI, initramfs and sysupgrade images out of the stock web uploader.
 
-1. Make sure you're on stock EnGenius firmware and can reach its web interface.
-2. Download the **web-ui image for your SKU** and **`SHA256SUMS`** from the
-   [release](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/releases):
+The experimental web method needs an image specifically packaged for the OEM
+updater and the running firmware's SKU. A successful upload can write the
+standby NAND slot and change the next boot. **Do not assume that a power cycle
+restores stock.** The test in [the web findings](../reference/method-b-findings.md)
+reached the OpenWrt kernel but hung during boot. Another tester reported
+[rejections even with matching stock firmware](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/issues/3).
 
-   | Your firmware | Download this file | product_id |
-   |---|---|---|
-   | **EWS377AP v3** | `…-web-ui-ews377apv3.bin` | 282 |
-   | **ECW230v3** (cloud) | `…-web-ui-ecw230v3.bin` | 284 |
-   | **EWS377-FIT** | `…-web-ui-ews377fit.bin` | 300 |
-
-   All three contain the **identical** OpenWrt payload — only the Senao header
-   `product_id` differs, so the stock `upload.cgi` on each SKU accepts "its own"
-   image. Verify the checksum:
-   ```
-   sha256sum -c SHA256SUMS --ignore-missing
-   ```
-   It must say `OK`. If it doesn't, re-download — do not flash a bad file.
-3. In the EnGenius web UI, open the **firmware upgrade** page and upload
-   the `.bin` file matching your SKU. Let it finish and reboot **without** cutting power.
-4. After a minute or two it should come up as OpenWrt — but **this is a temporary boot,
-   not a finished install yet.** `web-ui-factory.fit` boots a self-contained OpenWrt
-   environment from RAM; nothing is saved to flash by this step alone (mirrors exactly
-   how the sibling WAX218's own web-upload method works). If you power-cycle now, you go
-   back to whatever was on the flash before.
-5. **To make it persistent**, while still in that temporary OpenWrt session: download
-   `…-squashfs-sysupgrade.bin`, verify its checksum, and flash it —
-   `sysupgrade -n openwrt-...-squashfs-sysupgrade.bin` over SSH, or LuCI → System →
-   Backup/Flash Firmware. *This* step is what actually writes OpenWrt to NAND. Only
-   after this reboot completes should you continue to
-   [Section 5 — First boot](#5-first-boot).
-
-**If the upload is rejected, or it reboots back into stock / doesn't come up:** the
-easy path didn't take. Switch to the [reliable path](#4-reliable-path--serial-cable) —
-this is exactly why we said keep a serial cable ready. If step 4 booted OpenWrt but you
-skip step 5 and just power-cycle, you have not installed anything — that's expected,
-not a failure.
+If testing a release with a matching web image, follow its release-specific
+instructions and have a serial recovery path. Report the exact image, stock
+firmware, first boot and subsequent reboot in [issue #1](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/issues/1).
+The SSH result below is independent of the web updater.
 
 ---
 
 ## 3b. SSH path — from stock, no serial
 
-This is the method OpenWrt uses for the sibling **NETGEAR WAX218** (the same `ap-hk07`
-board — [details](wax218-equivalence.md)): write the OpenWrt image straight to NAND with
-`ubiformat`, over the stock firmware's SSH, no cable and no case-opening. Everything it
-needs is confirmed present on the EWS377 (a root SSH exec channel on **port 8822**,
-`fw_setenv`, and the OpenWrt slot at `0x01000000`) — but **it has not yet been run
-end-to-end on a real EWS377**, so treat it as experimental and keep a serial cable handy.
+One EWS377AP v3 running standalone EnGenius **`v3.9.3_c1.9.51`** installed
+[release v0.5.1](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/releases/tag/v0.5.1)
+over SSH without opening the case. It booted from NAND, mounted a writable overlay,
+and returned after a second software reboot with the same SSH host key. This test
+used the factory UBI directly and bypassed the OEM web updater. Other stock
+versions and models may behave differently. Have serial recovery available.
 
-**Prereqs:** the AP is on stock EnGenius firmware, reachable on the network, **not**
-ezMaster-managed (managed units disable SSH), and you know its admin password (`admin` on
-a factory-reset unit). Download and verify `…-squashfs-factory.ubi` (Section 4.3).
+### Check the stock login and partition layout
 
-> **ECW230v3 / EWS377-FIT note:** The SSH path bypasses the web uploader entirely — no
-> Senao header, no `product_id` check, no reheading needed. You flash the same
-> `squashfs-factory.ubi` image regardless of which SKU's firmware is currently running.
-> The only thing that can differ is the **MTD partition layout** — see step 0 below.
+On this unit, SSH was disabled initially. Enabling **Management → Advanced → SSH
+Setting** exposed Dropbear on **port 22**. The stock `admin` login returned
+`uid=0(root)` and port 8822 refused connections. Other builds have exposed
+`root` on port 8822. Use the account and port provided by your firmware.
+Managed devices may disable SSH.
 
-```
-AP=<ap-ip>
-SSHOPTS="-p 8822 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
+Use a trusted wired connection. In a POSIX shell on your PC, set `AP` to the
+stock management address and run the read-only checks below. If the stock
+server only offers an RSA/SHA-1 host key, add `-o HostKeyAlgorithms=+ssh-rsa`
+to this device's SSH invocation only.
 
-# 0. VERIFY the target partition on YOUR unit.
-#    You need the rootfs-type partition whose NAND offset is at or above 0x01000000.
-#    Do not assume the mtd number or the label — read it here and use what you see.
-#
-#    ⚠️  ECW230v3 cloud firmware labels its partitions differently from EWS firmware:
-#    on observed ECW230v3 units, the partition at 0x1000000 is labeled "rootfs_1"
-#    and the one at 0x8800000 is labeled "rootfs" — the reverse of what EWS firmware
-#    shows. The PHYSICAL OFFSETS are what matter, not the labels. OpenWrt must go
-#    to the partition at 0x1000000 (slot 0), regardless of what the running firmware
-#    calls it. Write down both the mtd NUMBER and the OFFSET you see.
-ssh $SSHOPTS root@$AP 'cat /proc/mtd'
-
-# 1. Safety: aim the NEXT boot at the other slot, so a power cut mid-write still leaves
-#    an intact system to boot.
-ssh $SSHOPTS root@$AP 'fw_setenv active_fw 1'
-
-# 2. Copy the image into the AP's RAM.
-scp -O -P 8822 -o HostKeyAlgorithms=+ssh-rsa \
-    openwrt-…-ews377ap-v3-squashfs-factory.ubi root@$AP:/tmp/openwrt.ubi
-
-# 3. Write it. Replace mtd12 with the device you verified in step 0 — the one at
-#    offset 0x01000000, regardless of its label.
-ssh $SSHOPTS root@$AP 'ubiformat /dev/mtd12 -f /tmp/openwrt.ubi -y'
-
-# 4. Select slot 0 (where OpenWrt must live) and reboot into it.
-ssh $SSHOPTS root@$AP 'fw_setenv active_fw 0 && reboot'
+```sh
+AP=192.168.1.1  # replace with the stock management address
+stock_ssh() { ssh -p 22 "admin@$AP" "$@"; }
+stock_ssh '
+  id
+  command -v ubiformat
+  command -v fw_setenv
+  fw_printenv active_fw
+  cat /proc/mtd
+  for f in /sys/class/mtd/mtd*/offset /sys/class/ubi/ubi[0-9]*/mtd_num; do
+    [ -r "$f" ] && echo "$f $(cat "$f")"
+  done
+  df -h /tmp
+'
 ```
 
-> ⛔ **Never `ubiformat` a partition below `0x01000000`** — that region holds ART (your
-> Wi-Fi calibration + MAC) and the bootloader. Writing it is the one real way to brick.
-> If step 0 doesn't show a partition at exactly `0x01000000`, **stop** and use the serial
-> path instead.
+On the tested unit `active_fw=1`, `ubi0` used MTD 14 and `ubi1` used MTD 15.
+The kernel reports offsets in decimal. Only the **first** of these four
+partitions was rewritten.
 
-**If `ubiformat` is missing** on your stock build, or SSH is closed (managed unit): this
-path isn't available — use the [reliable serial path](#4-reliable-path--serial-cable).
-After reboot, continue to [First boot](#5-first-boot).
+| Stock partition | Stock label | Offset in bytes | Hex | Size |
+|---|---|---:|---|---:|
+| mtd12 | rootfs_1 | 16777216 | 0x01000000 | 111 MiB |
+| mtd13 | 0:WIFIFW_1 | 133169152 | 0x07f00000 | 9 MiB |
+| mtd14 | rootfs | 142606336 | 0x08800000 | 111 MiB |
+| mtd15 | 0:WIFIFW | 258998272 | 0x0f700000 | 9 MiB |
+
+**Stop if the layout or active slot differs**, if MTD 12 is attached, or if you
+cannot verify root access and the required tools. Changing `active_fw` only
+selects a future boot. It does not move the running system off a partition.
+Use the [serial path](#4-reliable-path--serial-cable) if unsure.
+
+### Back up and stage the image
+
+Before writing, save both firmware slots, both Wi-Fi partitions and the boot
+environment privately on your PC. The following example assumes the exact
+layout above and a binary-safe POSIX shell. Check each file's size and compare
+its checksum with an independent read. These are logical MTD reads without
+NAND spare bytes. Keep the environment file private.
+
+```sh
+(
+  set -e
+  umask 077
+  mkdir stock-backup
+  stock_ssh 'fw_printenv' > stock-backup/environment.txt
+  for i in 12 13 14 15; do
+    stock_ssh "cat /dev/mtd$i" > "stock-backup/mtd$i.bin"
+  done
+  wc -c stock-backup/*.bin
+  sha256sum stock-backup/*.bin > stock-backup/SHA256SUMS
+  for i in 12 13 14 15; do
+    stock_ssh "cat /dev/mtd$i" | cmp "stock-backup/mtd$i.bin" -
+  done
+)
+```
+
+Verify the [factory image checksum](#43-download--verify-the-image) and make sure
+there is enough room in `/tmp`. For EWS377AP v3 **v0.5.1**, transfer the file to
+RAM and compare a readback with the original. Continue only if they match.
+
+```sh
+IMAGE=openwrt-qualcommax-ipq807x-engenius_ews377ap-v3-squashfs-factory.ubi
+SHA256=fe201013e4b7113a123de6cbb38e914afd114b53854d6a608088a6db82ebde22
+printf '%s  %s\n' "$SHA256" "$IMAGE" | sha256sum -c - &&
+  stock_ssh 'umask 077; cat > /tmp/openwrt.ubi' < "$IMAGE" &&
+  stock_ssh 'cat /tmp/openwrt.ubi' | cmp "$IMAGE" -
+```
+
+### Write the inactive slot and verify the result
+
+The write below **erases slot 0**. Leave slot 1 selected until you have checked
+the write. Never format the bootloader, ART or any partition below `0x01000000`.
+
+```sh
+stock_ssh '
+  set -e
+  test "$(fw_printenv active_fw)" = active_fw=1
+  test "$(cat /sys/class/ubi/ubi0/mtd_num)" = 14
+  test "$(cat /sys/class/ubi/ubi1/mtd_num)" = 15
+  test "$(cat /sys/class/mtd/mtd12/offset)" = 16777216
+  test "$(cat /sys/class/mtd/mtd12/size)" = 116391936
+  test "$(wc -c < /tmp/openwrt.ubi)" -eq 15204352
+  for f in /sys/class/ubi/ubi[0-9]*/mtd_num; do
+    test "$(cat "$f")" != 12
+  done
+  ubiformat /dev/mtd12 -f /tmp/openwrt.ubi -y
+'
+```
+
+Check the exit status and output before proceeding. On the tested unit all 116
+image erase blocks matched on readback after accounting for UBI erase-counter
+headers. There were no bad blocks or ECC failures. A raw whole-partition hash
+will differ from the image because of those headers and the remaining space.
+
+Only after a successful write, select slot 0, verify the selection and reboot.
+
+```sh
+stock_ssh '
+  fw_setenv active_fw 0 &&
+    test "$(fw_printenv active_fw)" = active_fw=0 &&
+    sync && reboot
+'
+```
+
+Continue to [First boot](#5-first-boot).
 
 ---
 
@@ -283,32 +310,45 @@ Continue to [First boot](#5-first-boot).
 
 ## 5. First boot
 
-- (EWS377-FIT builds default the LAN to a **DHCP client** instead — find the address in your
-  router's lease list or on the UART console.)
-- OpenWrt comes up with LAN on **`192.168.1.1`**. Plug your PC into the AP's LAN port,
-  set your PC to DHCP, and open **http://192.168.1.1** (LuCI web UI), or `ssh root@192.168.1.1`.
-- **Set a root password immediately** (LuCI → System → Administration, or `passwd`).
-  Until you do, SSH is open with no password.
-- **Configure Wi-Fi** (LuCI → Network → Wireless). Enable a radio, set an SSID, and
-  **use WPA2 or WPA3** — never leave an open network.
-- Your uplink is the **2.5 GbE** port (`lan`). It negotiates up to 2.5 Gbps against a
-  2.5G-capable switch; on a 1G switch it runs at 1G (normal).
+- **Find the lease.** On the tested EWS377AP v3 v0.5.1 image, `network.lan.proto`
+  is `dhcp`. The EWS377-FIT also uses a DHCP client. Connect the AP to an isolated
+  network with a DHCP server and find its Ethernet MAC in the lease list. A direct
+  cable between two DHCP clients provides no lease. On the tested unit only the
+  power LED lit, but the AP sent DHCP Discover packets with hostname `OpenWrt`.
+- **Secure the AP before connecting it to a shared network.** Use `ssh root@<lease-ip>`
+  and run `passwd` immediately. The tested first boot accepted SSH without a
+  password. Verify the new host key when switching from stock firmware.
+- **Check the running system.** The tested image reported `OpenWrt SNAPSHOT r0-8637312`,
+  kernel `6.18.44`, `ubi0` on MTD 12 and a writable `/overlay`. It used `apk` and
+  shipped without LuCI or uHTTPd. Use SSH if no web interface is installed.
+- **Configure Wi-Fi** with UCI or LuCI if available. Set an SSID and WPA2 or
+  WPA3 before enabling each network.
 
-**Upgrading later:** download `…-squashfs-sysupgrade.bin` and use LuCI → System →
-Backup/Flash Firmware, or `sysupgrade -n …-squashfs-sysupgrade.bin`. Don't use the
-`factory.ubi` for upgrades — that's only for the first install from stock.
+**Upgrading later:** verify the checksum of your model's `…-squashfs-sysupgrade.bin`,
+back up your settings and test the file with `sysupgrade -T /tmp/image.bin` after
+copying it to that path. If validation passes, use `sysupgrade /tmp/image.bin`
+for a compatible upgrade with settings retained. The `-n` flag discards settings.
+Use the factory UBI only for the initial install.
 
 ---
 
 ## 6. Go back to stock EnGenius firmware
 
-**Best (from your own backup, Section 2)** — over serial:
+**Slot 0 restore on the verified 1 GiB layout only.** Use this unit's own
+full slot 0 backup from Section 2. Stop if the RAM buffer is unsafe, the
+partition map differs or any operation fails. Do not use this sequence on
+512 MiB units.
 ```
 setenv serverip <your-pc-ip> ; setenv ipaddr <an-unused-ip> ; ping $serverip
 tftpboot 0x44000000 backup-rootfs.bin
+```
+Before erasing, verify the TFTP transfer completed with exactly 0x6f00000
+bytes and compare a checksum of the RAM buffer with the saved backup.
+Stop on any mismatch or if you cannot verify the transfer.
+```
 nand device 0
 nand erase 0x1000000 0x6f00000
-nand write 0x44000000 0x1000000 <size-of-backup-rootfs.bin-in-hex>
+nand write 0x44000000 0x1000000 0x6f00000
 setenv active_fw 0 ; saveenv
 reset
 ```
@@ -325,10 +365,11 @@ EnGenius EWS377AP v3 firmware through the normal EnGenius updater.
 
 | Symptom | What it means / fix |
 |---|---|
-| Web upload rejected ("INVALID VALUE OF ARGUMENTS") | `product_id` mismatch — you uploaded the image for a different SKU than the firmware currently running. Download the correct per-SKU `.bin` file (282=EWS377AP v3, 284=ECW230v3, 300=EWS377-FIT — see [Section 3](#3-easy-path--web-upload)). If it still fails, use the [SSH](#3b-ssh-path--from-stock-no-serial) or [serial path](#4-reliable-path--serial-cable) instead. |
+| Web upload rejected ("INVALID VALUE OF ARGUMENTS") | Check the package and SKU. A matching `product_id` alone does not guarantee acceptance. See [Section 3](#3-easy-path--web-upload). |
 | Web upload accepted but reboots to stock | Easy path didn't take → use the [serial path](#4-reliable-path--serial-cable). |
-| `/proc/mtd` shows no partition at `0x01000000`, or `ubiformat` missing | SSH path not usable on your unit → use the [serial path](#4-reliable-path--serial-cable). |
-| SSH refused / no port 8822 | ezMaster-managed (SSH disabled) or non-default firmware → unmanage it, or use serial. |
+| Cannot verify the slot 0 offset, active slot or required tools | Stop and use the [serial path](#4-reliable-path--serial-cable). |
+| Stock SSH refused on port 8822 | Check the SSH setting and firmware. On standalone EWS377AP v3 v3.9.3, the enabled service accepted `admin` on port 22. |
+| Only power LED lit, no response at the stock address | Check for a DHCP lease and try SSH. See [First boot](#5-first-boot). |
 | No serial output at all | Wrong baud (use 115200 8N1), TX/RX swapped, or wrong header. Try swapping TX/RX. |
 | `Bytes transferred` ≠ `e80000` | Bad/incomplete download — re-verify `SHA256SUMS`, re-fetch. |
 | Boots but no `root@OpenWrt` / kernel panic on mount | You likely wrote the wrong slot — OpenWrt must go to slot 0 (`0x1000000`). Re-do Section 4.5. |
@@ -350,7 +391,7 @@ reinstall.
 - **TFTP** — a dead-simple file server; the bootloader uses it to pull the image from
   your PC.
 - **slot** — this AP has two firmware "slots" (A/B). OpenWrt must live in **slot 0**
-  (`0x1000000`); the vendor updater uses the same slot.
+  (`0x1000000`). The vendor updater can write to the standby slot.
 - **UBI / `factory.ubi`** — the flash filesystem format OpenWrt is packaged in.
 - **ART** — a small factory partition holding your Wi-Fi calibration and MAC address.
   **Unique per device; never erase it** — that's the one real way to brick.
@@ -367,12 +408,10 @@ reinstall.
 | slot 1 | `0x8800000` | 111 MiB | vendor A/B slot (unused by OpenWrt) |
 | wififw_1 | `0xf700000` | 9 MiB | leave as-is |
 
-> **Label warning:** the partition labels (`rootfs` / `rootfs_1`) in `/proc/mtd` can be
-> **swapped** depending on which firmware build is running. On EWS377AP v3 firmware, slot 0
-> at `0x1000000` is typically labeled `rootfs`. On ECW230v3 cloud firmware, the same
-> physical slot at `0x1000000` is labeled `rootfs_1`, and the slot at `0x8800000` is
-> `rootfs`. **Ignore the labels — target by physical NAND offset (`0x1000000`).**
-> Always verify with `cat /proc/mtd` on your actual unit before writing.
+> **Label warning:** The tested EWS377AP v3 running stock v3.9.3 labeled
+> physical slot 0 `rootfs_1` and the running slot 1 `rootfs`. On OpenWrt the
+> same slot 0 appeared as `rootfs`. Check [physical offsets and UBI attachments](#3b-ssh-path--from-stock-no-serial).
+> `/proc/mtd` shows names and sizes but omits offsets.
 
 Two device-specific details make OpenWrt boot on the stock bootloader: the FIT kernel
 image must expose a config named **`config@hk07`** (the bootloader picks the config by

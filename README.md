@@ -36,7 +36,7 @@ This is an **alpha release**. We are soliciting feedback and hardware testing fr
 
 ## What you get
 
-- **Full OpenWrt** — LuCI web UI, opkg packages, standard config
+- **OpenWrt** with SSH and standard UCI configuration. The EWS377AP v3 `v0.5.1` release uses `apk` and ships without LuCI.
 - **NSS hardware offload** — NAT, bridge, PPPoE, SQM, and Wi-Fi offload handled by the dedicated network subsystem processor, not the CPU
 - **Both Wi-Fi radios** — 4×4 802.11ax dual-band (ath11k), DFS certified
 - **2.5 GbE uplink** — QCA8081 PHY, link speeds up to 2500 Mbps
@@ -62,7 +62,7 @@ ECW230v3 is confirmed identical hardware (same DTS properties, same GPIOs, same 
 | **ECW230v3** | `0x011c` (284) | Cloud-managed (ECW) | **DTS-validated** — identical hardware, awaiting hardware test |
 | **EWS377-FIT** | `0x012c` (300) | Standalone (FIT) | **Hardware-proven** (2026-10-06) — persistent NAND boot, ethernet, both radios, sysupgrade; see the [validation report](docs/ews377-fit-hardware-validation.md) (512 MiB RAM + u-boot 2.1.0 boot menu variant) |
 
-All three share identical silicon, LEDs, reset GPIO, Wi-Fi board data, Ethernet PHY, and the `config@hk07` boot contract. They differ only in their Senao firmware header `product_id`. See [`reference/model-differences.md`](reference/model-differences.md).
+The three models share an `ap-hk07` platform. [Choose the image for your exact model](docs/hardware-variants.md) so the Wi-Fi board file matches its device tree.
 
 The **NETGEAR WAX218 v1** is the same `ap-hk07` reference board and is [officially supported by mainline OpenWrt](docs/wax218-equivalence.md).
 
@@ -97,22 +97,22 @@ about.
 
 ## Downloads
 
-Firmware images + `SHA256SUMS`: **[Releases](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/releases)** — firmware `v0.5` (per-SKU images for all three models; EWS377-FIT hardware-tested), TUI `v0.3`.
+[Release v0.5.1](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/releases/tag/v0.5.1) includes per-model factory UBI, initramfs and sysupgrade images, manifests and `SHA256SUMS`. The experimental web images described below are absent from this release.
 
 | File | Purpose | Status |
 |---|---|---|
-| `…-squashfs-factory.ubi` | UART/u-boot `nand write` or SSH `ubiformat` to slot 0 | **Hardware-proven** (UART) |
+| `…-squashfs-factory.ubi` | UART/u-boot `nand write` or SSH `ubiformat` to slot 0 | UART tested. [SSH install and reboot confirmed on one EWS377AP v3](docs/install-and-restore.md#3b-ssh-path--from-stock-no-serial) |
 | `…-initramfs-uImage.itb` | RAM boot — dry-run / recovery, nothing written to NAND | **Proven** |
 | `…-squashfs-sysupgrade.bin` | Upgrade once already running OpenWrt | Standard |
-| `…-web-ui-factory.fit` | OEM web GUI one-click install (same build method as mainline WAX218) | **Experimental** — [details below](#web-upload-status) |
-| `…-senao-factory.bin` | Per-SKU Senao-wrapped image for **all** EnGenius web UIs (ezMaster, Cloud, FIT controller) | **New** — [details below](#senao-factory-images) |
+| `…-web-ui-factory.fit` | Experimental OEM upload candidate for some builds | **Experimental** — [details below](#web-upload-status) |
+| `…-senao-factory.bin` | Per-SKU Senao-wrapped upload candidate | **New** — [details below](#senao-factory-images) |
 
 ### Senao factory images
 
 Each EnGenius management interface (standalone web UI, ezMaster, FIT controller,
 EnGenius Cloud) validates a Senao firmware header before accepting an upload. The
-build now produces per-SKU `senao-factory.bin` images with the correct
-`product_id` and XOR encryption so each SKU's own GUI accepts them:
+experimental packaging recipe targets each SKU's `product_id`. Matching it alone
+does not guarantee acceptance. See [web upload status](#web-upload-status).
 
 | SKU | `product_id` | Management interface |
 |---|---|---|
@@ -126,19 +126,19 @@ the initramfs image.
 
 ### Web upload status
 
-The OEM web upload mechanism (`upload.cgi`) works — it accepts, stages, and flashes a correctly-headed image. The earlier "rejects everything" finding was a `product_id` mismatch, not a protocol issue. However, persistence has not been confirmed: the one test unit has a bad NAND block in the spare slot. **If you have a second unit, [we need your help](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/issues/1).**
+On one test unit the web updater accepted a matching `product_id`, staged the image and flashed the standby slot, but the boot hung on a NAND error. Another report describes [rejections even with matching vendor firmware](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/issues/3). The successful SSH install bypassed this updater. [Issue #1](https://github.com/ParkWardRR/openwrt-engenius-ews377ap-ecw230-ews377fit/issues/1) still needs an independent web upload and reboot test.
 
 Full writeup: [`reference/method-b-findings.md`](reference/method-b-findings.md).
 
 ## Before you flash
 
 - **You can brick your AP.** This is unofficial firmware. Single-slot install overwrites OEM.
-- **Only UART/u-boot install is hardware-proven** on EWS377AP v3. All other paths are experimental.
+- **Keep serial recovery available.** The SSH test used stock `v3.9.3_c1.9.51` on one EWS377AP v3. Web upload persistence remains unconfirmed.
 - **Back up your NAND first.** Your MAC address and radio calibration (ART partition) are unique and irreplaceable.
 - **Never write the ART partition or bootloader region** (`0x0`–`0x1000000`).
 - **Verify `SHA256SUMS`** before flashing.
 
-The **[install & back-to-stock guide](docs/install-and-restore.md)** covers UART (reliable), SSH (no cable), and web (easy) paths with every command spelled out.
+The [install and restore guide](docs/install-and-restore.md) covers serial recovery, the tested stock SSH path and the experimental web updater.
 
 ## Hardware at a glance
 
@@ -183,6 +183,12 @@ ews377-tool probe 192.168.1.100           # SSH to device — identify model, fi
 ```
 
 Build: `cd tui && zig build` — binary at `zig-out/bin/ews377-tool`.
+
+### EWS377AP v3 contributions
+
+- [LuCI HTTPS and WireGuard build](contrib/ews377ap-v3-wireguard/README.md) with pinned feeds, manifest, image checks and hardware results
+- [Duplicate radio check](contrib/ews377ap-v3-radio/README.md) with a dry run for one known pathless section
+- [Optional front LED service](contrib/ews377ap-v3-leds/README.md) with the observed hardware mapping and GPIO checks
 
 ## Help wanted
 

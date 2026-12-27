@@ -6,7 +6,7 @@ Wi-Fi board file. **Flash the file named for your SKU.**
 
 | Your AP | Files to use (release `v0.5.1`) | Status |
 |---|---|---|
-| **EnGenius EWS377AP v3** | `…-engenius_ews377ap-v3-squashfs-factory.ubi` (first install), `…-sysupgrade.bin` (later), `…-initramfs-uImage.itb` (RAM test) | hardware-proven (1 GiB unit, earlier builds); v0.5 per-SKU rebuild not re-run on hardware |
+| **EnGenius EWS377AP v3** | `…-engenius_ews377ap-v3-squashfs-factory.ubi` (first install), `…-sysupgrade.bin` (later), `…-initramfs-uImage.itb` (RAM test) | [v0.5.1 installed via stock SSH](install-and-restore.md#3b-ssh-path--from-stock-no-serial) and booted twice on one unit |
 | **EnGenius EWS377-FIT** | `…-engenius_ews377-fit-…` (same three) | **hardware-proven 2026-10-06** on a 512 MiB / u-boot 2.1.0 unit — [report](ews377-fit-hardware-validation.md) |
 | **EnGenius ECW230v3** | `…-engenius_ecw230v3-…` (same three) | **untested on hardware** — see [ECW230v3 notes](#ecw230v3-notes) |
 | NETGEAR WAX218 | use the official OpenWrt image | same board, [officially supported](wax218-equivalence.md) |
@@ -41,7 +41,7 @@ agree; mixing them does not:
 1. The label / stock web UI model name (EWS377AP v3, ECW230v3, EWS377-FIT).
 2. On UART at boot: the u-boot banner (`U-Boot 2016.01-EWS377AP-FIT-uboot_version:V2.1.0 …`), the `DRAM:` line, and
    on `printenv`: `hw_id`, `hw_ver`, `machid`, `ethaddr`. (Observed FIT unit: `hw_id=0101012B`, `machid=8010006`.)
-3. `cat /proc/mtd` on stock firmware (see the label warning below).
+3. On stock firmware, check `/proc/mtd` for names and sizes and `/sys/class/mtd/mtd*/offset` for physical offsets.
 
 ## ECW230v3 notes
 
@@ -52,10 +52,7 @@ No ECW230v3 unit has been tested. Known differences from the other two SKUs, fro
   The ECW230v3 image therefore carries **both** `config@hk07` and `config@hk08` (same kernel and DTB) so either
   name boots. Verified by listing the FIT with `mkimage -l`.
 - Its stock flash script validates `soc_hw_version` and `machid` before flashing; the EWS377 ones do not.
-- The `rootfs` / `rootfs_1` partition **labels are reversed** on observed ECW230v3 units (slot at `0x1000000` is
-  labelled `rootfs_1`). OpenWrt mounts the partition *labelled* `rootfs`, so on those units the install target may
-  be the other slot. **Check `cat /proc/mtd` on your stock firmware first and do not blindly use `0x1000000`** — if
-  you are the first ECW230v3 tester, please report `/proc/mtd`, `printenv` and the u-boot banner in an issue.
+- Stock ECW230v3 and EWS377AP v3 firmware have both shown `rootfs_1` at `0x01000000` and `rootfs` at `0x08800000`. The stock labels alone cannot identify the correct target. The successful EWS377AP v3 install used physical slot 0 while running from slot 1. Treat the ECW230v3 layout as unverified. Check offsets, active UBI devices and boot selection before writing, and redact identifiers and secrets from any reports.
 
 If it does not boot, nothing is lost: stop at the u-boot prompt and restore your backup ([guide §6](install-and-restore.md#6-go-back-to-stock-engenius-firmware)).
 

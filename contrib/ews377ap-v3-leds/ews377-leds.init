@@ -1,0 +1,70 @@
+#!/bin/sh /etc/rc.common
+# Optional EWS377AP v3 LED workaround. Install as /etc/init.d/ews377-leds.
+START=98
+STOP=10
+USE_PROCD=1
+
+# Only the IPQ8072A TLMM layout seen on the tested board is supported.
+# Never touch a line owned by a native driver or another sysfs user.
+gpio=/sys/class/gpio
+pins=/sys/kernel/debug/pinctrl/1000000.pinctrl/pinmux-pins
+state=/var/run/ews377-leds.gpios
+
+release_lines() {
+	local n
+	[ -f "$state" ] || return 0
+	for n in 530 531 532; do
+		grep -qx "$n" "$state" || continue
+		[ ! -d "$gpio/gpio$n" ] || echo "$n" > "$gpio/unexport"
+	done
+	rm -f "$state"
+}
+
+claim_lines() {
+	local n level
+	[ "$(cat /tmp/sysinfo/board_name)" = engenius,ews377ap-v3 ] || return 1
+	[ "$(cat "$gpio/gpiochip512/label")" = 1000000.pinctrl ] || return 1
+	[ "$(cat "$gpio/gpiochip512/ngpio")" = 70 ] || return 1
+	[ -r "$pins" ] && [ -w "$gpio/export" ] || return 1
+	# rc.common invokes start_service again on reload. Reuse only a full
+	# claim made by this service, never a partial or stale marker.
+	if [ -f "$state" ]; then
+		[ "$(cat "$state")" = "$(printf '532\n531\n530\n')" ] || return 1
+		for n in 18 19 20; do
+			grep -qx "pin $n (GPIO_$n): GPIO 1000000[.]pinctrl:$((512+n))" "$pins" || return 1
+			[ "$(cat "$gpio/gpio$((512+n))/direction")" = out ] || return 1
+		done
+		return 0
+	fi
+	for n in 18 19 20; do
+		grep -qx "pin $n (GPIO_$n): UNCLAIMED" "$pins" || return 1
+		[ ! -d "$gpio/gpio$((512+n))" ] || return 1
+	done
+
+	# Keep clear inactive. Set data before driving the clock.
+	for n in 532 531 530; do
+		echo "$n" > "$gpio/export" || { release_lines; return 1; }
+		echo "$n" >> "$state" || {
+			echo "$n" > "$gpio/unexport"
+			release_lines
+			return 1
+		}
+		level=high
+		[ "$n" != 531 ] || level=low
+		echo "$level" > "$gpio/gpio$n/direction" || { release_lines; return 1; }
+	done
+}
+
+start_service() {
+	[ -x /usr/bin/ucode ] && [ -r /etc/ews377-leds.uc ] || return 1
+	claim_lines || { logger -t ews377-leds "Unsupported board or GPIOs unavailable"; return 1; }
+	procd_open_instance
+	procd_set_param command /usr/bin/ucode /etc/ews377-leds.uc
+	procd_set_param respawn 3600 3 3
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_stopped() {
+	release_lines
+}
